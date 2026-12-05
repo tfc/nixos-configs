@@ -77,6 +77,7 @@ in
     });
     nix-direnv.enable = true;
     config.global.hide_env_diff = true;
+    enableBashIntegration = true;
   };
 
   manual.manpages.enable = false;

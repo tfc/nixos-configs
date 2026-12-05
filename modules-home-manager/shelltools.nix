@@ -30,11 +30,6 @@
     };
     bat.enable = true;
     command-not-found.enable = true;
-    direnv = {
-      enable = true;
-      enableBashIntegration = true;
-      nix-direnv.enable = true;
-    };
     dircolors = {
       enable = true;
       enableBashIntegration = true;
