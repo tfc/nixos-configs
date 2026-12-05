@@ -355,11 +355,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1794898249,
-        "narHash": "sha256-3LAsXH44m+v6kIC+IvUnjhAVUQPzMouAJDPlOSF7BhU=",
+        "lastModified": 1796459330,
+        "narHash": "sha256-IlqHqecnRyrKk1AsEmwopPe3OXsKOtvDZWJdhOaKI7M=",
         "ref": "refs/heads/main",
-        "rev": "9acfb4cbae05e783629280622505dcef1bdc7afd",
-        "revCount": 23,
+        "rev": "a65c4f9ec1b35e68de1364124e7ac7d70cf4aa22",
+        "revCount": 30,
         "type": "git",
         "url": "https://codeberg.org/tfc/traynixd"
       },
