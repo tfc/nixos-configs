@@ -64,9 +64,17 @@ in
 
   programs.direnv = {
     enable = true;
-    package = pkgs.direnv.overrideAttrs (_: {
-      doCheck = false;
-    }); # test hangs indefinitely on macos
+    package = pkgs.direnv.overrideAttrs (old: {
+      doCheck = false; # test hangs indefinitely on macos
+      patches = (old.patches or [ ]) ++ [
+        # bash: keep evaluating the export diff after CTRL+C
+        # https://github.com/direnv/direnv/pull/1665 (fixes #1653)
+        (pkgs.fetchpatch {
+          url = "https://github.com/direnv/direnv/compare/3d0b4ae1ed83064a10ada052949596e7463a8768...d3d3971781d5f5308f0225f66bd798f16d4bbbaf.patch";
+          hash = "sha256-69k7spsoYG5IHOClVCRSbn1WsGhPwcN6AkBtwLg0XtI=";
+        })
+      ];
+    });
     nix-direnv.enable = true;
     config.global.hide_env_diff = true;
   };
