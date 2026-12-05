@@ -462,9 +462,9 @@ in
     losslesscut-bin
     shotcut
 
-    obsbot-camera-control
-    obsbot-tiny-2-control
-    tiny2
+    # obsbot-camera-control
+    # obsbot-tiny-2-control
+    # tiny2
     tiny2-setup
 
     obs-cmd
