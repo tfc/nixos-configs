@@ -299,6 +299,7 @@
         "lanzaboote": "lanzaboote",
         "nixos-hardware": "nixos-hardware",
         "nixpkgs": "nixpkgs",
+        "sis": "sis",
         "sysmodule-flake": "sysmodule-flake",
         "traynix": "traynix"
       }
@@ -322,6 +323,22 @@
         "owner": "oxalica",
         "repo": "rust-overlay",
         "type": "github"
+      }
+    },
+    "sis": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1790615956,
+        "narHash": "sha256-AfkM5Keq9MvYly4jpuwN/4ZKhOHHD+o3rDUmRECw6xI=",
+        "ref": "refs/heads/master",
+        "rev": "ed6869ef696ef1cedc552f6bc98cacf543f9b422",
+        "revCount": 17,
+        "type": "git",
+        "url": "https://code.kmein.de/sis"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://code.kmein.de/sis"
       }
     },
     "sysmodule-flake": {

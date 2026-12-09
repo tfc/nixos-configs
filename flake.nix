@@ -29,6 +29,9 @@
     darwin.url = "github:lnl7/nix-darwin";
     darwin.inputs.nixpkgs.follows = "nixpkgs";
 
+    sis.url = "git+https://code.kmein.de/sis";
+    sis.flake = false;
+
     sysmodule-flake.url = "github:applicative-systems/sysmodule-flake";
     sysmodule-flake.inputs.nixpkgs.follows = "nixpkgs";
     sysmodule-flake.inputs.flake-parts.follows = "flake-parts";
@@ -55,7 +58,7 @@
       };
 
       flake = {
-        overlays.default = import ./packages;
+        overlays.default = import ./packages inputs;
       };
 
       perSystem =
@@ -72,6 +75,7 @@
               kbd-glow
               obsbot-camera-control
               obsbot-tiny-2-control
+              sis
               tiny2
               tiny2-setup
               streamdeck-toml

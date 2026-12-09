@@ -1,27 +1,35 @@
-{ pkgs, config, ... }:
+{
+  pkgs,
+  lib,
+  config,
+  ...
+}:
 
 {
   imports = [
     ./tmux.nix
   ];
-  home.packages = with pkgs; [
-    bottom
-    file
-    gtop
-    killall
-    lsof
-    nix-diff
-    nix-output-monitor
-    nix-prefetch-github
-    nix-tree
-    pciutils
-    pstree
-    qemu
-    unrar
-    unzip
-    usbutils
-    zip
-  ];
+  home.packages =
+    with pkgs;
+    [
+      bottom
+      file
+      gtop
+      killall
+      lsof
+      nix-diff
+      nix-output-monitor
+      nix-prefetch-github
+      nix-tree
+      pciutils
+      pstree
+      qemu
+      unrar
+      unzip
+      usbutils
+      zip
+    ]
+    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ sis ];
 
   programs = {
     autojump = {

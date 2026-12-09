@@ -1,4 +1,5 @@
-_: prev: {
+inputs: _: prev: {
+  sis = prev.callPackage ./sis { src = inputs.sis; };
   streamdeck-toml = prev.callPackage ./streamdeck-toml { };
   obsbot-camera-control = prev.callPackage ./obsbot-camera-control { };
   obsbot-tiny-2-control = prev.callPackage ./obsbot-tiny-2-control { };
