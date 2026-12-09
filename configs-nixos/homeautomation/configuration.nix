@@ -19,6 +19,8 @@
     #./grafana.nix
   ];
 
+  nixpkgs.overlays = [ self.overlays.default ];
+
   hardware.raspberry-pi.firmware = {
     enable = true;
     uboot.enable = true;
