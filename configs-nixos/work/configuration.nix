@@ -38,7 +38,14 @@
     configurationLimit = 3;
   };
   networking.hostName = "work";
-  networking.networkmanager.enable = true;
+  networking.networkmanager = {
+    enable = true;
+    plugins = with pkgs; [
+      networkmanager-openvpn
+      networkmanager-openconnect
+      networkmanager-ssh
+    ];
+  };
   boot.tmp.cleanOnBoot = true;
 
   # Fan monitoring for the board's Super-I/O chip. The TUF B450-PLUS has an
