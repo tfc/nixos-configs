@@ -74,6 +74,8 @@
     };
   };
 
+  services.bootvine.enable = true;
+
   # Desktop on mains power: run the CPU flat out and keep Plasma's
   # power-profiles-daemon from resetting the governor (same as on `work`).
   powerManagement.cpuFreqGovernor = "performance";
@@ -117,6 +119,7 @@
       imports = with self.homeManagerModules; [
         desktop
         kde
+        programming
         shell-bash
         shelltools
         ssh
