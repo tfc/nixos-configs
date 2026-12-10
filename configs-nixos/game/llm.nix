@@ -76,6 +76,31 @@ let
     "--spec-type draft-mtp"
   ];
 
+  # Inkling always reasons: its template only adds a "Thinking effort level"
+  # hint, so --reasoning off and enable_thinking=false change nothing, and
+  # --reasoning-budget 0 breaks the answer. Lowest effort plus a hard budget
+  # keeps it to a few hundred tokens per call.
+  inklingLowThink = [
+    "--reasoning-effort none"
+    "--reasoning-budget 256"
+  ];
+
+  # Every model comes in two llama-swap entries: `<name>` with thinking (the
+  # template's default) and `<name>-nothink` / `<name>-lowthink` with as
+  # little thinking as the model allows.
+  entry = model: ctx: args: {
+    cmd = serve model ctx args;
+    ttl = 1800; # unload after 30 min idle, so games get the VRAM back
+  };
+  qwen4Pair = model: ctx: {
+    ${model} = entry model ctx qwen4Thinking;
+    "${model}-nothink" = entry model ctx qwen4Instant;
+  };
+  inklingPair = model: ctx: {
+    ${model} = entry model ctx [ ];
+    "${model}-lowthink" = entry model ctx inklingLowThink;
+  };
+
   fetchModels = pkgs.writeShellApplication {
     name = "llm-fetch-models";
     runtimeInputs = [ pkgs.curl ];
@@ -110,41 +135,20 @@ in
   services.llama-swap = {
     enable = true;
     listenAddress = "0.0.0.0";
-    # ttl below: unload after 30 min idle, so games get the VRAM back.
     settings = {
       # Loading 30+ GB from disk into VRAM/RAM takes a while.
       healthCheckTimeout = 600;
-      models = {
-        inkling-fast = {
-          cmd = serve "inkling-fast" 32768 [ ];
-          ttl = 1800;
-        };
-        inkling = {
-          cmd = serve "inkling" 65536 [ ];
-          ttl = 1800;
-        };
-        inkling-q8 = {
-          cmd = serve "inkling-q8" 32768 [ ];
-          ttl = 1800;
-        };
-        qwen4 = {
-          cmd = serve "qwen4" 131072 qwen4Thinking;
-          ttl = 1800;
-        };
-        qwen4-instant = {
-          cmd = serve "qwen4" 131072 qwen4Instant;
-          ttl = 1800;
-        };
-        qwen4-q4km = {
-          cmd = serve "qwen4-q4km" 65536 qwen4Thinking;
-          ttl = 1800;
-        };
-      };
+      models = lib.mergeAttrsList [
+        (inklingPair "inkling-fast" 32768)
+        (inklingPair "inkling" 65536)
+        (inklingPair "inkling-q8" 32768)
+        (qwen4Pair "qwen4" 131072)
+        (qwen4Pair "qwen4-q4km" 65536)
+      ];
     };
   };
 
-  # Reachable from the tailnet only, not from the LAN.
-  networking.firewall.interfaces.${config.services.tailscale.interfaceName}.allowedTCPPorts = [
-    config.services.llama-swap.port
-  ];
+  # Reachable from the LAN and the tailnet. No authentication: anyone on
+  # either network can use (and load/unload) the models.
+  networking.firewall.allowedTCPPorts = [ config.services.llama-swap.port ];
 }
