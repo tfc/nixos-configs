@@ -1,17 +1,15 @@
 # Local LLM playground: llama-swap in front of CUDA llama.cpp, one model loaded
 # at a time. Web UI and OpenAI-compatible API on :8080 (localhost + tailnet).
 #
-# The GGUF files and lamq packs are not in the Nix store; fetch them once (as
-# tfc) with
-#   llm-fetch-models            # all of them, ~100 GB
+# The GGUF files are not in the Nix store; fetch them once (as tfc) with
+#   llm-fetch-models            # all of them, ~125 GB
 #   llm-fetch-models inkling    # or only some, by llama-swap name
 #
-# The `*-lamq` entries run LookAtMyQuant packs (./lamq.nix) instead of
-# llama.cpp: custom trellis quantizations that keep the whole model in VRAM,
-# where the GGUF Qwen4 has to leave most experts in RAM. The largest tiers that
-# fit the 16 GB RTX 4080 next to the KV cache:
-#   Qwen4-35B-A3B   14.0 GB (15.7 GB peak with its MTP head; 18.6 GB does not fit)
-#   Inkling-2-Mini  12.8 GB (the top tier)
+# Measured on the RTX 4080 with a 30k-token prompt (prompt processing /
+# generation): qwen4 at 96k context 1,682 / 104 tok/s, qwen38 1,810 / 77.
+# Rejected: Qwen4 as bartowski IQ4_XS with experts in RAM (717 / 64) and as a
+# LookAtMyQuant pack (~370 / 62, CUDA OOM past ~50k tokens); vLLM and Ollama
+# do not fit these models into 16 GB VRAM + 32 GB RAM.
 #
 # No --n-gpu-layers / --n-cpu-moe anywhere: llama.cpp's --fit (default on)
 # puts as much as fits into the VRAM that is free at load time and leaves the
@@ -26,7 +24,8 @@
 let
   modelDir = "/var/lib/llm-models";
 
-  # GGUF files by llama-swap name: HF repo + file name.
+  # GGUF files by llama-swap name: HF repo + file name (a path in the repo; it
+  # is stored under its base name), plus an optional n-gram table (`ple`).
   files = {
     inkling-fast = {
       repo = "unsloth/Inkling-2-Mini-GGUF";
@@ -36,28 +35,24 @@ let
       repo = "unsloth/Inkling-2-Mini-GGUF";
       file = "Inkling-2-Mini-UD-Q4_K_XL.gguf"; # 17.6 GB, Unsloth's recommendation
     };
+    # ISTA's GSQ-RCO 3.25 bpw: 14.0 GB on the GPU, same quality as BF16 on
+    # their five-task average. The token embedding (1 GB) stays in RAM; the
+    # n-gram table (20.5B parameters) is read from the SSD by mmap, one row
+    # per token, so neither takes VRAM. The table is the same for every build.
     qwen4 = {
-      repo = "bartowski/Qwen4-35B-A3B-GGUF";
-      file = "Qwen4-35B-A3B-IQ4_XS.gguf"; # 32.2 GB
+      repo = "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF";
+      file = "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"; # 15.5 GB
+      ple = "ngram/Qwen4-35B-A3B-ngram-BF16.gguf"; # 41 GB, on the SSD only
+    };
+    # Dense 27B; ISTA's GSQ-RCO 3.5 bpw, about BF16 quality on their evals.
+    # The -mtp build carries the MTP head for speculative decoding.
+    qwen38 = {
+      repo = "ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF";
+      file = "Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"; # 12.1 GB, fits the GPU entirely
     };
   };
 
-  # LookAtMyQuant packs by llama-swap name: HF repos, each downloaded whole
-  # into ${modelDir}/lamq/<repo name>. The first repo is the model.
-  packs = {
-    qwen4-lamq = [
-      "shinmegamiboson/Qwen4-35B-A3B-LookAtMyQuant-14.0GB" # 21.9 GB on disk
-      "shinmegamiboson/Qwen4-35B-A3B-LookAtMyQuant-mtp" # 374 MB MTP draft head
-    ];
-    inkling-lamq = [
-      "shinmegamiboson/Inkling-2-Mini-LookAtMyQuant-12.8GB"
-    ];
-  };
-  packDir = repo: "${modelDir}/lamq/${baseNameOf repo}";
-
   llama-server = lib.getExe' pkgs.llama-cpp "llama-server";
-  lamqPkg = pkgs.callPackage ./lamq.nix { };
-  lamq = lib.getExe lamqPkg;
 
   serve =
     model: ctx: extraArgs:
@@ -65,63 +60,64 @@ let
       [
         llama-server
         "--port \${PORT}"
-        "--model ${modelDir}/${files.${model}.file}"
+        "--model ${modelDir}/${baseNameOf files.${model}.file}"
         "--ctx-size ${toString ctx}"
         "--jinja"
       ]
+      ++ lib.optional (files.${model} ? ple) "--ple ${modelDir}/${baseNameOf files.${model}.ple}"
       ++ extraArgs
     );
-
-  # lamq serve: OpenAI-compatible, loopback only (llama-swap proxies it).
-  # --global-kv auto (the default) shrinks the KV cache to q8/q4 or moves it
-  # to host RAM when the context does not fit the VRAM left over.
-  serveLamq =
-    model: ctx: extraArgs:
-    lib.concatStringsSep " " (
-      [
-        lamq
-        "serve"
-        (packDir (lib.head packs.${model}))
-        "--device cuda"
-        "--port \${PORT}"
-        "--context ${toString ctx}"
-        "--max-tokens ${toString (lib.min 32768 (ctx / 2))}"
-      ]
-      ++ extraArgs
-    );
-  # The service runs as a DynamicUser with only its cache directory writable:
-  # Triton/Inductor kernel caches go there, and the Hub is never asked.
-  lamqEnv = [
-    "HOME=/var/cache/llama-swap"
-    "XDG_CACHE_HOME=/var/cache/llama-swap"
-    "TRITON_CACHE_DIR=/var/cache/llama-swap/triton"
-    "TORCHINDUCTOR_CACHE_DIR=/var/cache/llama-swap/inductor"
-    "TRITON_DEFAULT_FP_FUSION=1"
-    "HF_HUB_OFFLINE=1"
-    # There is no table measured on a 4080, so lamq takes the nearest Ada card
-    # by SM count, the L4. Its 128x64 prefill tiles need 100 KiB of shared
-    # memory for Qwen4's rtr5 layers under nixpkgs' Triton 3.9; Ada allows
-    # 99 KiB. The 4090 table (64x64, same architecture and limits) works.
-    "LAMQ_TUNING=${lamqPkg}/${pkgs.python3.sitePackages}/runtime_cuda/inkling/tuning/nvidia-geforce-rtx-4090_sm89_128sm.json"
-  ];
 
   # Qwen's recommended sampling (model card), plus the MTP head shipped in
-  # the GGUF for speculative decoding.
-  qwen4Thinking = [
+  # the GGUF for speculative decoding, drafting 3 tokens as ISTA suggests
+  # (about half are accepted).
+  qwen4Common = [
+    "--spec-type draft-mtp"
+    "--spec-draft-n-max 3"
+  ];
+  qwen4Thinking = qwen4Common ++ [
     "--temp 1.0"
     "--top-p 0.95"
     "--top-k 20"
     "--min-p 0.0"
-    "--spec-type draft-mtp"
   ];
-  qwen4Instant = [
-    "--reasoning-effort off"
+  # --reasoning-effort off makes Qwen4's template fail with "Conflicting
+  # thinking settings"; --reasoning off sets enable_thinking=false instead.
+  # A request that still sends reasoning_effort gets the same error, but
+  # omp sends none to an entry with reasoning = false.
+  qwen4Instant = qwen4Common ++ [
+    "--reasoning off"
     "--temp 0.7"
     "--top-p 0.8"
     "--top-k 20"
     "--min-p 0.0"
     "--presence-penalty 1.5"
+  ];
+
+  # Qwen3.8 uses the same recommended sampling as Qwen4. Being dense, its
+  # KV cache is far larger: at 64k context it fits the 16 GB next to the
+  # weights only at q8_0 (15.2 GB in total). Its template accepts only the
+  # efforts xhigh/medium/low, so thinking is switched off with --reasoning.
+  # Measured on the 4080, 30k-token prompt: 1,810 tok/s prompt processing,
+  # 77 tok/s generation (99 on short prompts), MTP acceptance ~67%.
+  qwen38Common = [
+    "--cache-type-k q8_0"
+    "--cache-type-v q8_0"
     "--spec-type draft-mtp"
+  ];
+  qwen38Thinking = qwen38Common ++ [
+    "--temp 1.0"
+    "--top-p 0.95"
+    "--top-k 20"
+    "--min-p 0.0"
+  ];
+  qwen38Instant = qwen38Common ++ [
+    "--reasoning off"
+    "--temp 0.7"
+    "--top-p 0.8"
+    "--top-k 20"
+    "--min-p 0.0"
+    "--presence-penalty 1.5"
   ];
 
   # Inkling always reasons: its template only adds a "Thinking effort level"
@@ -141,14 +137,22 @@ let
     inherit ctx reasoning;
     cmd = serve model ctx args;
   };
-  lamqEntry = model: ctx: args: reasoning: {
-    inherit ctx reasoning;
-    cmd = serveLamq model ctx args;
-    env = lamqEnv;
-  };
   # omp's catalog gives Qwen4 the effort levels low/medium/xhigh, but the chat
   # template accepts low/high/xhigh and answers "medium" with a 400.
   qwen4Compat.reasoningEffortMap.medium = "high";
+  # Qwen3.8's template accepts xhigh/medium/low only.
+  qwen38Compat.reasoningEffortMap = {
+    minimal = "low";
+    high = "xhigh";
+  };
+  qwen38Pair = model: ctx: {
+    ${model} = entry model ctx qwen38Thinking true // {
+      compat = qwen38Compat;
+    };
+    "${model}-nothink" = entry model ctx qwen38Instant false // {
+      compat = qwen38Compat;
+    };
+  };
   qwen4Pair = model: ctx: {
     ${model} = entry model ctx qwen4Thinking true // {
       compat = qwen4Compat;
@@ -162,42 +166,14 @@ let
     "${model}-lowthink" = entry model ctx inklingLowThink false;
   };
 
-  # Same sampling as the GGUF Qwen4 (no presence penalty in lamq), with the
-  # MTP head passed explicitly so nothing is looked up on the Hub.
-  qwen4LamqThinking = [
-    "--drafter ${packDir (lib.elemAt packs.qwen4-lamq 1)}"
-    "--temp 1.0"
-    "--top-p 0.95"
-    "--top-k 20"
-  ];
-  qwen4LamqInstant = [
-    "--drafter ${packDir (lib.elemAt packs.qwen4-lamq 1)}"
-    "--no-thinking"
-    "--temp 0.7"
-    "--top-p 0.8"
-    "--top-k 20"
-  ];
-  # Greedy: Inkling's CUDA engine uses a CUDA graph only for greedy decoding
-  # (measured on the 4080: 81 tok/s greedy, 13 tok/s at --temp 0.8). A request
-  # that sets a temperature still gets it, at the slow speed. The engine has
-  # no top-p/top-k.
-  inklingLamq = [ "--temp 0" ];
-  inklingLamqLowThink = inklingLamq ++ [ "--reasoning-effort none" ];
-
   models = lib.mergeAttrsList [
     (inklingPair "inkling-fast" 32768)
     (inklingPair "inkling" 65536)
-    (qwen4Pair "qwen4" 131072)
-    {
-      qwen4-lamq = lamqEntry "qwen4-lamq" 65536 qwen4LamqThinking true // {
-        compat = qwen4Compat;
-      };
-      qwen4-lamq-nothink = lamqEntry "qwen4-lamq" 65536 qwen4LamqInstant false // {
-        compat = qwen4Compat;
-      };
-      inkling-lamq = lamqEntry "inkling-lamq" 65536 inklingLamq true;
-      inkling-lamq-lowthink = lamqEntry "inkling-lamq" 65536 inklingLamqLowThink false;
-    }
+    # 64k keeps every expert on the GPU (2,076 / 107 tok/s); omp's prompts
+    # reach 53k, so 96k, where --fit moves a few experts to RAM, is worth
+    # the 20% (prefix caching spares most of the prompt on later turns).
+    (qwen4Pair "qwen4" 98304)
+    (qwen38Pair "qwen38" 65536)
   ];
 
   # oh-my-pi (`omp`) against llama-swap on localhost. omp reads providers only
@@ -255,39 +231,31 @@ let
 
   fetchModels = pkgs.writeShellApplication {
     name = "llm-fetch-models";
-    runtimeInputs = [
-      pkgs.curl
-      pkgs.python3Packages.huggingface-hub # hf
-    ];
+    runtimeInputs = [ pkgs.curl ];
     text = /* bash */ ''
-      declare -A url pack
+      declare -A urls
       ${lib.concatStrings (
-        lib.mapAttrsToList (name: f: ''
-          url[${name}]="https://huggingface.co/${f.repo}/resolve/main/${f.file}"
-        '') files
-      )}
-      ${lib.concatStrings (
-        lib.mapAttrsToList (name: repos: ''
-          pack[${name}]="${toString repos}"
-        '') packs
+        lib.mapAttrsToList (
+          name: f:
+          let
+            url = path: "https://huggingface.co/${f.repo}/resolve/main/${path}";
+          in
+          ''
+            urls[${name}]="${toString ([ (url f.file) ] ++ lib.optional (f ? ple) (url f.ple))}"
+          ''
+        ) files
       )}
       names=("$@")
-      [ ''${#names[@]} -eq 0 ] && names=("''${!url[@]}" "''${!pack[@]}")
+      [ ''${#names[@]} -eq 0 ] && names=("''${!urls[@]}")
       for name in "''${names[@]}"; do
-        if [ -n "''${pack[$name]:-}" ]; then
-          # hf skips files it already has and resumes partial ones.
-          for repo in ''${pack[$name]}; do
-            echo "fetching $name: $repo"
-            hf download "$repo" --local-dir "${modelDir}/lamq/''${repo##*/}"
-          done
-          continue
-        fi
-        u=''${url[$name]:?unknown model: $name (known: ''${!url[*]} ''${!pack[*]})}
-        out=${modelDir}/''${u##*/}
-        if [ -e "$out" ]; then echo "have $out"; continue; fi
-        echo "fetching $name -> $out"
-        curl --fail --location --continue-at - --output "$out.part" "$u"
-        mv "$out.part" "$out"
+        list=''${urls[$name]:?unknown model: $name (known: ''${!urls[*]})}
+        for u in $list; do
+          out=${modelDir}/''${u##*/}
+          if [ -e "$out" ]; then echo "have $out"; continue; fi
+          echo "fetching $name -> $out"
+          curl --fail --location --continue-at - --output "$out.part" "$u"
+          mv "$out.part" "$out"
+        done
       done
     '';
   };
@@ -307,21 +275,12 @@ in
     settings = {
       # Loading 30+ GB from disk into VRAM/RAM takes a while.
       healthCheckTimeout = 600;
-      models = lib.mapAttrs (
-        _: m:
-        {
-          inherit (m) cmd;
-          ttl = 1800; # unload after 30 min idle, so games get the VRAM back
-        }
-        // lib.optionalAttrs (m ? env) { inherit (m) env; }
-      ) models;
+      models = lib.mapAttrs (_: m: {
+        inherit (m) cmd;
+        ttl = 1800; # unload after 30 min idle, so games get the VRAM back
+      }) models;
     };
   };
-
-  # systemd mounts a DynamicUser's CacheDirectory noexec. Triton and Inductor
-  # (lamq) compile small .so launchers into it and dlopen them, which fails
-  # with "failed to map segment from shared object" unless it is executable.
-  systemd.services.llama-swap.serviceConfig.ExecPaths = [ "/var/cache/llama-swap" ];
 
   # Reachable from the LAN and the tailnet. No authentication: anyone on
   # either network can use (and load/unload) the models.
