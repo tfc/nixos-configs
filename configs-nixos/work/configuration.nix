@@ -48,6 +48,16 @@
   };
   boot.tmp.cleanOnBoot = true;
 
+  # The desk USB chain (keyboard, Stream Deck, ...) hangs off the LG monitor's
+  # hub on the CPU's xHCI controller. ~10 s after suspend the monitor goes to
+  # standby and cuts the hub, and that disconnect woke the machine right away.
+  # Deep Sleep Mode is already off in the OSD and there is no USB standby
+  # option, so stop this controller from waking the system. Wake with the
+  # power button, or a device on a chipset port (02:00.0, still wake-enabled).
+  services.udev.extraRules = ''
+    ACTION=="add", SUBSYSTEM=="pci", KERNEL=="0000:0b:00.3", ATTR{power/wakeup}="disabled"
+  '';
+
   # Fan monitoring for the board's Super-I/O chip. The TUF B450-PLUS has an
   # ITE IT8665E, which the in-tree it87 driver does not recognise (its probe
   # fails with ENODEV), so pull in the out-of-tree patched driver. Two
