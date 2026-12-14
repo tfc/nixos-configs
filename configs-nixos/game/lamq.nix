@@ -22,6 +22,15 @@ python3Packages.buildPythonApplication {
 
   build-system = [ python3Packages.setuptools ];
 
+  # The CUDA server generates one request at a time and answers any request
+  # that arrives meanwhile with 503 "model is busy". Clients that send a
+  # background request next to the main one (omp) then fail; wait for the
+  # slot instead, as llama-server does.
+  postPatch = ''
+    substituteInPlace runtime_mlx/server.py \
+      --replace-fail "if not generation.acquire(blocking=False):" "if not generation.acquire():"
+  '';
+
   # The `cuda` extra pins torch 2.14 / transformers 5.16; nixpkgs is a little
   # newer. torch brings its own triton.
   dependencies = with python3Packages; [
