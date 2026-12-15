@@ -20,7 +20,10 @@
       gruvbox-nvim
       haskell-tools-nvim
       kanagawa-nvim
-      nightfox-nvim
+      # nixpkgs' require check of this module trips over neovim 0.13's runtime
+      (nightfox-nvim.overrideAttrs (old: {
+        nvimSkipModules = (old.nvimSkipModules or [ ]) ++ [ "nightfox.lib.vim.init" ];
+      }))
       nvim-lspconfig
       plenary-nvim # dep of haskell-tools.nvim
       purescript-vim
