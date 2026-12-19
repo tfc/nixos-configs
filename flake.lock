@@ -140,11 +140,11 @@
     "grundschutz": {
       "flake": false,
       "locked": {
-        "lastModified": 1796225959,
-        "narHash": "sha256-ZKIPJTOVPNhtlJF7HO8rTwmZkIdOL9C6SedXlrOmEzE=",
+        "lastModified": 1797713761,
+        "narHash": "sha256-WAsi6wIs8kPzgBrwixnykhE2vB7OwZsrmJyayFAYfmU=",
         "owner": "applicative-systems",
         "repo": "dos",
-        "rev": "a1b9f211c3745263568a2d8d87b914afb80aac50",
+        "rev": "a507da19b8a3f5a862a2459b26de806e09442213",
         "type": "github"
       },
       "original": {
